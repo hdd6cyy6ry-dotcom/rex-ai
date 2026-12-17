@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REX AI Ver.4.0</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101827;color:white;font:16px system-ui;margin:0}
+main{max-width:700px;margin:auto;padding:16px}
+section{background:#1d2b40;padding:16px;border-radius:14px;margin:15px 0}
+input,textarea,button{width:100%;padding:12px;margin:8px 0;border:1px solid #50617a;border-radius:8px;background:#142035;color:white;font:inherit}
+button{background:#3269b9}
+button:disabled{opacity:.5}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+small{color:#aabbd1}
+a{color:#8bbcff}
+</style>
+</head>
+<body>
+<main>
+<h1>REX AI</h1>
+<small>BUSINESS AUTOMATION / Ver.4.0</small>
+<section>
+<h2>AI経営司令室</h2>
+<label>アクセストークン</label>
+<input id="token" type="password" autocomplete="off">
+<label>経営目標</label>
+<textarea id="goal" rows="4">初期費用0円で月間利益30万円を目指す</textarea>
+<button id="run">AIチームを稼働させる</button>
+<p id="status">待機中</p>
+</section>
+<section>
+<h2>AI社長</h2>
+<pre id="r0">待機中</pre>
+</section>
+<section>
+<h2>AI営業部</h2>
+<pre id="r1">待機中</pre>
+</section>
+<section>
+<h2>AI制作部</h2>
+<pre id="r2">待機中</pre>
+</section>
+<section>
+<h2>AI経理部</h2>
+<pre id="r3">待機中</pre>
+</section>
+<section>
+<h2>業務記録</h2>
+<button id="save">実行結果を保存</button>
+<button id="load">保存記録を表示</button>
+<pre id="history"></pre>
+</section>
+<a href="./index.html">Ver.3.0に戻る</a>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const api='https://rex-ai-api.tdb5bfhmz2.workers.dev/';
+const roles=['AI社長','AI営業部','AI制作部','AI経理部'];
+const jobs=[
+'実現可能な事業計画と各部署への指示を作成',
+'事業計画に沿った集客方法と営業文を作成',
+'販売する商品やサービスの具体的な原案を作成',
+'売上目標、経費、利益、リスクを試算'
+];
+$('run').onclick=async()=>{
+const token=$('token').value.trim();
+const goal=$('goal').value.trim();
+if(!token||!goal){
+alert('トークンと経営目標を入力してください');
+return;
+}
+$('run').disabled=true;
+$('save').disabled=true;
+let context='';
+for(let i=0;i<4;i++)$('r'+i).textContent='待機中';
+try{
+for(let i=0;i<4;i++){
+$('status').textContent=roles[i]+' 稼働中';
+$('r'+i).textContent='処理中...';
+const prompt='あなたはREX AIの'+roles[i]+'です。経営目標:'+goal+'\n業務:'+jobs[i]+'\n前部署の報告:'+context.slice(-2500)+'\n日本語で具体的に800文字以内で回答してください。外部作業を実行したとは主張しないでください。';
+const res=await fetch(api,{
+method:'POST',
+headers:{
+'Content-Type':'application/json',
+'Authorization':'Bearer '+token
+},
+body:JSON.stringify({prompt})
+});
+const data=await res.json();
+if(!res.ok||typeof data.answer!=='string'){
+$('r'+i).textContent='実行失敗';
+throw Error(data.error||res.status);
+}
+$('r'+i).textContent=data.answer;
+context+='\n'+roles[i]+':'+data.answer;
+}
+$('status').textContent='全4部署の業務完了';
+}catch(e){
+$('status').textContent='停止：'+e.message;
+}finally{
+$('run').disabled=false;
+$('save').disabled=false;
+}
+};
+$('save').onclick=()=>{
+try{
+const record=new Date().toLocaleString('ja-JP')+'\n'+roles.map((r,i)=>r+'\n'+$('r'+i).textContent).join('\n\n');
+localStorage.setItem('rex-v4-record',record);
+alert('業務記録を保存しました');
+}catch(e){alert('保存できませんでした')}
+};
+$('load').onclick=()=>{
+$('history').textContent=localStorage.getItem('rex-v4-record')||'保存記録なし';
+};
+</script>
+</body>
+</html>
