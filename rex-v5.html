@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>REX AI Ver.5</title>
+<title>REX AI Ver.5.1</title>
 <style>
 *{box-sizing:border-box}
 body{background:#101827;color:#edf3ff;font:16px system-ui;margin:0}
@@ -16,13 +16,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 small{color:#aabbd1}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .kpi{background:#142035;padding:12px;border-radius:8px}
+progress{width:100%}
 a{color:#8bbaff}
 </style>
 </head>
 <body>
 <main>
 <h1>REX AI</h1>
-<small>BUSINESS AUTOMATION / Ver.5.0</small>
+<small>BUSINESS AUTOMATION / Ver.5.1</small>
 <section>
 <h2>経営ダッシュボード</h2>
 <div class="grid">
@@ -31,7 +32,7 @@ a{color:#8bbaff}
 <div class="kpi">支払済経費<h3 id="cost">¥0</h3></div>
 <div class="kpi">収支差額<h3 id="profit">¥0</h3></div>
 </div>
-<p id="progress"></p>
+<p id="rate"></p>
 </section>
 <section>
 <h2>AI経営司令室</h2>
@@ -39,35 +40,22 @@ a{color:#8bbaff}
 <input id="token" type="password" autocomplete="off">
 <label>経営目標</label>
 <textarea id="goal" rows="4">初期費用0円で月間利益30万円を目指す。販売可能なデジタル商品を作成する。</textarea>
-<button id="run">AI経営チームを稼働</button>
+<button id="run">AIチームを稼働・再開</button>
+<button id="stop">一時停止</button>
+<button id="reset">新規業務を開始</button>
+<progress id="bar" max="5" value="0"></progress>
 <p id="status">待機中</p>
 </section>
-<section>
-<h2>AI社長</h2>
-<pre id="ceo"></pre>
-</section>
-<section>
-<h2>AI営業部</h2>
-<pre id="marketing"></pre>
-</section>
-<section>
-<h2>AI制作部</h2>
-<pre id="product"></pre>
-</section>
-<section>
-<h2>AI開発部</h2>
-<pre id="dev"></pre>
-</section>
-<section>
-<h2>AI経理部</h2>
-<pre id="finance"></pre>
-</section>
+<section><h2>AI社長</h2><pre id="ceo"></pre></section>
+<section><h2>AI営業部</h2><pre id="marketing"></pre></section>
+<section><h2>AI制作部</h2><pre id="product"></pre></section>
+<section><h2>AI開発部</h2><pre id="dev"></pre></section>
+<section><h2>AI経理部</h2><pre id="finance"></pre></section>
 <section>
 <h2>オーナー承認</h2>
-<p>AIが作成した商品・営業文を確認してください。</p>
 <button id="approve">制作・営業案を承認</button>
 <p id="approval">未承認</p>
-<button id="export">商品・営業文をファイル出力</button>
+<button id="export">成果物をファイル出力</button>
 </section>
 <section>
 <h2>実績管理</h2>
@@ -91,126 +79,204 @@ a{color:#8bbaff}
 <script>
 const el=id=>document.getElementById(id);
 const ids=['ceo','marketing','product','dev','finance'];
+const jobs=[
+'具体的な事業計画を作成',
+'販売先候補、価格、営業文を作成',
+'販売可能なオリジナル商品の本文を作成',
+'無料で実行可能な販売手順を作成',
+'売上予測と経費を試算し実績と区別'
+];
+const names=['社長','営業部','制作部','開発部','経理部'];
 let busy=false;
+let stopped=false;
+let controller=null;
 let ledger=[];
+let state={goal:el('goal').value,results:[],approval:false};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 try{
 ledger=JSON.parse(localStorage.getItem('rex5ledger')||'[]');
+const saved=localStorage.getItem('rex51state');
+if(saved)state=JSON.parse(saved);
 }catch(e){}
-function totals(){
-const month=new Date().toISOString().slice(0,7);
-let s=0,c=0;
-ledger.filter(x=>x.date.startsWith(month)).forEach(x=>{
-if(x.type==='sales')s+=x.amount;
-else c+=x.amount;
-});
-el('sales').textContent='¥'+s.toLocaleString();
-el('cost').textContent='¥'+c.toLocaleString();
-el('profit').textContent='¥'+(s-c).toLocaleString();
-el('progress').textContent='目標達成率：'+((s-c)/300000*100).toFixed(1)+'%';
-el('ledger').textContent=ledger.map(x=>x.date+' '+(x.type==='sales'?'売上':'経費')+' ¥'+x.amount.toLocaleString()+' '+x.memo).join('\n');
+function persist(){
+try{
+localStorage.setItem('rex51state',JSON.stringify(state));
+el('record').textContent='自動保存済み';
+}catch(e){
+el('record').textContent='保存失敗：端末の設定を確認';
 }
-totals();
+}
+function render(){
+el('goal').value=state.goal;
+ids.forEach((id,i)=>{
+el(id).textContent=state.results[i]||'';
+});
+el('bar').value=state.results.length;
+el('approval').textContent=state.approval?'承認済み（販売未実行）':'未承認';
+el('status').textContent=state.results.length===5?'全5部署の業務完了':'完了 '+state.results.length+'/5部署';
+}
+render();
+function lock(value){
+busy=value;
+['run','reset','goal','approve','load','save'].forEach(id=>el(id).disabled=value);
+el('stop').disabled=!value;
+}
+lock(false);
 async function ask(prompt,token){
+controller=new AbortController();
+const timer=setTimeout(()=>controller.abort(),90000);
+try{
 const res=await fetch('https://rex-ai-api.tdb5bfhmz2.workers.dev/',{
 method:'POST',
+signal:controller.signal,
 headers:{
 'Content-Type':'application/json',
 'Authorization':'Bearer '+token
 },
 body:JSON.stringify({prompt})
 });
-const data=await res.json();
-if(!res.ok)throw Error(data.error||res.status);
-if(typeof data.answer!=='string')throw Error('回答取得失敗');
+const raw=await res.text();
+let data;
+try{data=JSON.parse(raw)}catch(e){data={}}
+if(!res.ok){
+const err=new Error('HTTP '+res.status+'：'+(typeof data.error==='string'?data.error:raw.slice(0,300)));
+err.status=res.status;
+throw err;
+}
+if(typeof data.answer!=='string'||!data.answer.trim())throw Error('AI回答が取得できません');
 return data.answer;
+}finally{
+clearTimeout(timer);
+controller=null;
+}
 }
 el('run').onclick=async()=>{
 if(busy)return;
 const token=el('token').value.trim();
 const goal=el('goal').value.trim();
-if(!token||!goal)return alert('トークンと経営目標を入力してください');
-busy=true;
-el('run').disabled=true;
-el('approval').textContent='未承認';
-ids.forEach(id=>el(id).textContent='');
-const jobs=[
-['ceo','経営戦略と具体的な事業計画を作成'],
-['marketing','販売先候補、商品価格、営業文、広告文を作成'],
-['product','実際に販売できるオリジナル商品の本文と納品物を作成'],
-['dev','無料で実行可能な販売手順とシステム改善案を作成'],
-['finance','売上予測と経費を試算し、実績と予測を明確に区別']
-];
-let context='';
+if(!token||!goal)return alert('トークンと目標を入力してください');
+if(state.results.length&&goal!==state.goal)return alert('目標を変更する場合は新規業務を開始してください');
+if(state.results.length===5)return alert('全部署完了済みです');
+state.goal=goal;
+state.approval=false;
+stopped=false;
+lock(true);
+persist();
 try{
-for(let i=0;i<jobs.length;i++){
-const [id,task]=jobs[i];
-el('status').textContent='AI業務実行中 '+(i+1)+'/5';
-const answer=await ask(
-'あなたはREX AIの担当部署です。経営目標：'+goal+
-'\n担当業務：'+task+
-'\n前部署の報告：'+context+
-'\n実行していない営業、販売、入金を実績として報告しないこと。有料契約や外部送信は行わず、承認用の成果物を作成してください。',
-token);
-el(id).textContent=answer;
-context+='\n'+id+':'+answer;
-}
-el('status').textContent='全5部署の業務完了';
+for(let i=state.results.length;i<5;i++){
+if(stopped)break;
+let answer='';
+const context=state.results.map((r,j)=>names[j]+':'+r.slice(0,1800)).join('\n');
+const prompt='あなたはREX AIの'+names[i]+'です。目標：'+goal+'\n業務：'+jobs[i]+'\n前部署の報告：'+context+'\n未実行の販売や入金を実績としない。有料契約や外部送信は禁止。計算を検算し、具体的な成果物を日本語で作成。';
+for(let attempt=1;attempt<=2;attempt++){
+if(stopped)break;
+el('status').textContent=names[i]+'実行中 '+(i+1)+'/5';
+try{
+answer=await ask(prompt,token);
+break;
 }catch(e){
-el('status').textContent='エラー：'+e.message;
-}finally{
-busy=false;
-el('run').disabled=false;
+if(stopped)break;
+const retry=e.status===429||[500,502,503,504].includes(e.status);
+if(!retry||attempt===2)throw e;
+el('status').textContent='通信制限・一時エラー。60秒後に再試行';
+for(let t=0;t<60&&!stopped;t++)await sleep(1000);
 }
+}
+if(stopped)break;
+state.results.push(answer);
+render();
+persist();
+if(i<4){
+for(let t=15;t>0&&!stopped;t--){
+el('status').textContent='次の部署まで '+t+'秒';
+await sleep(1000);
+}
+}
+}
+el('status').textContent=stopped?'一時停止・再開可能':'全5部署の業務完了';
+}catch(e){
+el('status').textContent='停止：'+e.message+'／完了 '+state.results.length+'/5。原因解消後に再開してください';
+}finally{
+persist();
+lock(false);
+}
+};
+el('stop').onclick=()=>{
+stopped=true;
+if(controller)controller.abort();
+el('status').textContent='停止処理中';
+};
+el('reset').onclick=()=>{
+if(busy)return;
+if(!confirm('現在の業務結果を消去して新規業務を開始しますか？'))return;
+state={goal:el('goal').value,results:[],approval:false};
+render();
+persist();
 };
 el('approve').onclick=()=>{
-if(busy)return alert('業務実行中です');
-if(!ids.every(id=>el(id).textContent.trim()))return alert('全部署の業務を完了してください');
-el('approval').textContent='承認済み（外部送信・販売は未実行）';
+if(busy||state.results.length!==5)return alert('全部署の完了が必要です');
+state.approval=true;
+render();
+persist();
 };
 el('export').onclick=()=>{
-if(!el('approval').textContent.startsWith('承認済み'))return alert('先に承認してください');
-const content=ids.map(id=>id+'\n'+el(id).textContent).join('\n\n');
+if(busy||!state.approval)return alert('先に承認してください');
+const content=state.results.map((r,i)=>names[i]+'\n'+r).join('\n\n');
 const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));
 const a=document.createElement('a');
 a.href=url;
 a.download='REX-AI-business.txt';
+document.body.appendChild(a);
 a.click();
-setTimeout(()=>URL.revokeObjectURL(url),1000);
+a.remove();
+setTimeout(()=>URL.revokeObjectURL(url),3000);
 };
+function localDate(){
+const d=new Date();
+return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function totals(){
+let s=0,c=0;
+ledger.filter(x=>x.date.startsWith(localDate().slice(0,7))).forEach(x=>{
+if(x.type==='sales')s+=x.amount;
+else c+=x.amount;
+});
+el('sales').textContent='¥'+s.toLocaleString();
+el('cost').textContent='¥'+c.toLocaleString();
+el('profit').textContent='¥'+(s-c).toLocaleString();
+el('rate').textContent='目標達成率：'+((s-c)/300000*100).toFixed(1)+'%';
+el('ledger').textContent=ledger.map(x=>x.date+' '+(x.type==='sales'?'売上':'経費')+' ¥'+x.amount.toLocaleString()+' '+x.memo).join('\n');
+}
+totals();
 el('add').onclick=()=>{
 const amount=Number(el('amount').value);
 if(!Number.isSafeInteger(amount)||amount<=0)return alert('正しい金額を入力してください');
-ledger.push({
-date:new Date().toISOString().slice(0,10),
-type:el('type').value,
-amount,
-memo:el('memo').value
-});
-localStorage.setItem('rex5ledger',JSON.stringify(ledger));
+const next=[...ledger,{date:localDate(),type:el('type').value,amount,memo:el('memo').value}];
+try{
+localStorage.setItem('rex5ledger',JSON.stringify(next));
+ledger=next;
 el('amount').value='';
 el('memo').value='';
 totals();
+}catch(e){alert('保存失敗')}
 };
 el('save').onclick=()=>{
-if(busy)return alert('業務実行中です');
-const data={
-date:new Date().toLocaleString('ja-JP'),
-goal:el('goal').value,
-approval:el('approval').textContent,
-results:ids.map(id=>el(id).textContent)
-};
-localStorage.setItem('rex5record',JSON.stringify(data));
-el('record').textContent='保存完了：'+data.date;
+if(busy)return;
+try{
+localStorage.setItem('rex51backup',JSON.stringify(state));
+persist();
+el('record').textContent='業務記録を保存しました';
+}catch(e){alert('保存失敗')}
 };
 el('load').onclick=()=>{
 if(busy)return;
-const raw=localStorage.getItem('rex5record');
+try{
+const raw=localStorage.getItem('rex51backup')||localStorage.getItem('rex51state');
 if(!raw)return alert('保存記録がありません');
-const data=JSON.parse(raw);
-el('goal').value=data.goal;
-ids.forEach((id,i)=>el(id).textContent=data.results[i]||'');
-el('approval').textContent=data.approval;
-el('record').textContent='復元完了：'+data.date;
+state=JSON.parse(raw);
+render();
+persist();
+}catch(e){alert('復元失敗')}
 };
 </script>
 </body>
