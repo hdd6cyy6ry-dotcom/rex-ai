@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REX AI Ver.5</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101827;color:#edf3ff;font:16px system-ui;margin:0}
+main{max-width:800px;margin:auto;padding:18px}
+section{background:#1d2b40;padding:18px;border-radius:14px;margin:15px 0}
+input,textarea,button,select{width:100%;padding:12px;margin:6px 0;border:1px solid #50617a;border-radius:8px;background:#142035;color:white;font:inherit}
+button{background:#3269b9}
+button:disabled{opacity:.5}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+small{color:#aabbd1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi{background:#142035;padding:12px;border-radius:8px}
+a{color:#8bbaff}
+</style>
+</head>
+<body>
+<main>
+<h1>REX AI</h1>
+<small>BUSINESS AUTOMATION / Ver.5.0</small>
+<section>
+<h2>経営ダッシュボード</h2>
+<div class="grid">
+<div class="kpi">月間利益目標<h3>¥300,000</h3></div>
+<div class="kpi">入金済売上<h3 id="sales">¥0</h3></div>
+<div class="kpi">支払済経費<h3 id="cost">¥0</h3></div>
+<div class="kpi">収支差額<h3 id="profit">¥0</h3></div>
+</div>
+<p id="progress"></p>
+</section>
+<section>
+<h2>AI経営司令室</h2>
+<label>アクセストークン</label>
+<input id="token" type="password" autocomplete="off">
+<label>経営目標</label>
+<textarea id="goal" rows="4">初期費用0円で月間利益30万円を目指す。販売可能なデジタル商品を作成する。</textarea>
+<button id="run">AI経営チームを稼働</button>
+<p id="status">待機中</p>
+</section>
+<section>
+<h2>AI社長</h2>
+<pre id="ceo"></pre>
+</section>
+<section>
+<h2>AI営業部</h2>
+<pre id="marketing"></pre>
+</section>
+<section>
+<h2>AI制作部</h2>
+<pre id="product"></pre>
+</section>
+<section>
+<h2>AI開発部</h2>
+<pre id="dev"></pre>
+</section>
+<section>
+<h2>AI経理部</h2>
+<pre id="finance"></pre>
+</section>
+<section>
+<h2>オーナー承認</h2>
+<p>AIが作成した商品・営業文を確認してください。</p>
+<button id="approve">制作・営業案を承認</button>
+<p id="approval">未承認</p>
+<button id="export">商品・営業文をファイル出力</button>
+</section>
+<section>
+<h2>実績管理</h2>
+<select id="type">
+<option value="sales">入金済売上</option>
+<option value="cost">支払済経費</option>
+</select>
+<input id="amount" type="number" min="1" placeholder="金額（円）">
+<input id="memo" placeholder="取引内容">
+<button id="add">実績を登録</button>
+<pre id="ledger"></pre>
+</section>
+<section>
+<h2>業務記録</h2>
+<button id="save">業務結果を保存</button>
+<button id="load">保存記録を復元</button>
+<p id="record"></p>
+</section>
+<a href="rex-v4.html">Ver.4.1に戻る</a>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const ids=['ceo','marketing','product','dev','finance'];
+let busy=false;
+let ledger=[];
+try{
+ledger=JSON.parse(localStorage.getItem('rex5ledger')||'[]');
+}catch(e){}
+function totals(){
+const month=new Date().toISOString().slice(0,7);
+let s=0,c=0;
+ledger.filter(x=>x.date.startsWith(month)).forEach(x=>{
+if(x.type==='sales')s+=x.amount;
+else c+=x.amount;
+});
+el('sales').textContent='¥'+s.toLocaleString();
+el('cost').textContent='¥'+c.toLocaleString();
+el('profit').textContent='¥'+(s-c).toLocaleString();
+el('progress').textContent='目標達成率：'+((s-c)/300000*100).toFixed(1)+'%';
+el('ledger').textContent=ledger.map(x=>x.date+' '+(x.type==='sales'?'売上':'経費')+' ¥'+x.amount.toLocaleString()+' '+x.memo).join('\n');
+}
+totals();
+async function ask(prompt,token){
+const res=await fetch('https://rex-ai-api.tdb5bfhmz2.workers.dev/',{
+method:'POST',
+headers:{
+'Content-Type':'application/json',
+'Authorization':'Bearer '+token
+},
+body:JSON.stringify({prompt})
+});
+const data=await res.json();
+if(!res.ok)throw Error(data.error||res.status);
+if(typeof data.answer!=='string')throw Error('回答取得失敗');
+return data.answer;
+}
+el('run').onclick=async()=>{
+if(busy)return;
+const token=el('token').value.trim();
+const goal=el('goal').value.trim();
+if(!token||!goal)return alert('トークンと経営目標を入力してください');
+busy=true;
+el('run').disabled=true;
+el('approval').textContent='未承認';
+ids.forEach(id=>el(id).textContent='');
+const jobs=[
+['ceo','経営戦略と具体的な事業計画を作成'],
+['marketing','販売先候補、商品価格、営業文、広告文を作成'],
+['product','実際に販売できるオリジナル商品の本文と納品物を作成'],
+['dev','無料で実行可能な販売手順とシステム改善案を作成'],
+['finance','売上予測と経費を試算し、実績と予測を明確に区別']
+];
+let context='';
+try{
+for(let i=0;i<jobs.length;i++){
+const [id,task]=jobs[i];
+el('status').textContent='AI業務実行中 '+(i+1)+'/5';
+const answer=await ask(
+'あなたはREX AIの担当部署です。経営目標：'+goal+
+'\n担当業務：'+task+
+'\n前部署の報告：'+context+
+'\n実行していない営業、販売、入金を実績として報告しないこと。有料契約や外部送信は行わず、承認用の成果物を作成してください。',
+token);
+el(id).textContent=answer;
+context+='\n'+id+':'+answer;
+}
+el('status').textContent='全5部署の業務完了';
+}catch(e){
+el('status').textContent='エラー：'+e.message;
+}finally{
+busy=false;
+el('run').disabled=false;
+}
+};
+el('approve').onclick=()=>{
+if(busy)return alert('業務実行中です');
+if(!ids.every(id=>el(id).textContent.trim()))return alert('全部署の業務を完了してください');
+el('approval').textContent='承認済み（外部送信・販売は未実行）';
+};
+el('export').onclick=()=>{
+if(!el('approval').textContent.startsWith('承認済み'))return alert('先に承認してください');
+const content=ids.map(id=>id+'\n'+el(id).textContent).join('\n\n');
+const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));
+const a=document.createElement('a');
+a.href=url;
+a.download='REX-AI-business.txt';
+a.click();
+setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+el('add').onclick=()=>{
+const amount=Number(el('amount').value);
+if(!Number.isSafeInteger(amount)||amount<=0)return alert('正しい金額を入力してください');
+ledger.push({
+date:new Date().toISOString().slice(0,10),
+type:el('type').value,
+amount,
+memo:el('memo').value
+});
+localStorage.setItem('rex5ledger',JSON.stringify(ledger));
+el('amount').value='';
+el('memo').value='';
+totals();
+};
+el('save').onclick=()=>{
+if(busy)return alert('業務実行中です');
+const data={
+date:new Date().toLocaleString('ja-JP'),
+goal:el('goal').value,
+approval:el('approval').textContent,
+results:ids.map(id=>el(id).textContent)
+};
+localStorage.setItem('rex5record',JSON.stringify(data));
+el('record').textContent='保存完了：'+data.date;
+};
+el('load').onclick=()=>{
+if(busy)return;
+const raw=localStorage.getItem('rex5record');
+if(!raw)return alert('保存記録がありません');
+const data=JSON.parse(raw);
+el('goal').value=data.goal;
+ids.forEach((id,i)=>el(id).textContent=data.results[i]||'');
+el('approval').textContent=data.approval;
+el('record').textContent='復元完了：'+data.date;
+};
+</script>
+</body>
+</html>
