@@ -1,9 +1,10 @@
+ 
 <!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>REX AI Ver.4.0</title>
+<title>REX AI Ver.4.1</title>
 <style>
 *{box-sizing:border-box}
 body{background:#101827;color:white;font:16px system-ui;margin:0}
@@ -15,37 +16,28 @@ button:disabled{opacity:.5}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 small{color:#aabbd1}
 a{color:#8bbcff}
+progress{width:100%}
 </style>
 </head>
 <body>
 <main>
 <h1>REX AI</h1>
-<small>BUSINESS AUTOMATION / Ver.4.0</small>
+<small>BUSINESS AUTOMATION / Ver.4.1</small>
 <section>
 <h2>AI経営司令室</h2>
 <label>アクセストークン</label>
 <input id="token" type="password" autocomplete="off">
 <label>経営目標</label>
 <textarea id="goal" rows="4">初期費用0円で月間利益30万円を目指す</textarea>
-<button id="run">AIチームを稼働させる</button>
+<button id="run">AIチームを稼働・再開する</button>
+<button id="reset">新規業務を開始する</button>
+<progress id="progress" max="4" value="0"></progress>
 <p id="status">待機中</p>
 </section>
-<section>
-<h2>AI社長</h2>
-<pre id="r0">待機中</pre>
-</section>
-<section>
-<h2>AI営業部</h2>
-<pre id="r1">待機中</pre>
-</section>
-<section>
-<h2>AI制作部</h2>
-<pre id="r2">待機中</pre>
-</section>
-<section>
-<h2>AI経理部</h2>
-<pre id="r3">待機中</pre>
-</section>
+<section><h2>AI社長</h2><pre id="r0">待機中</pre></section>
+<section><h2>AI営業部</h2><pre id="r1">待機中</pre></section>
+<section><h2>AI制作部</h2><pre id="r2">待機中</pre></section>
+<section><h2>AI経理部</h2><pre id="r3">待機中</pre></section>
 <section>
 <h2>業務記録</h2>
 <button id="save">実行結果を保存</button>
@@ -60,26 +52,42 @@ const api='https://rex-ai-api.tdb5bfhmz2.workers.dev/';
 const roles=['AI社長','AI営業部','AI制作部','AI経理部'];
 const jobs=[
 '実現可能な事業計画と各部署への指示を作成',
-'事業計画に沿った集客方法と営業文を作成',
-'販売する商品やサービスの具体的な原案を作成',
+'集客方法と具体的な営業文を作成',
+'販売する商品やサービスの原案を作成',
 '売上目標、経費、利益、リスクを試算'
 ];
-$('run').onclick=async()=>{
-const token=$('token').value.trim();
-const goal=$('goal').value.trim();
-if(!token||!goal){
-alert('トークンと経営目標を入力してください');
-return;
-}
-$('run').disabled=true;
-$('save').disabled=true;
-let context='';
-for(let i=0;i<4;i++)$('r'+i).textContent='待機中';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let results=[];
+let activeGoal='';
+function persist(){
 try{
-for(let i=0;i<4;i++){
-$('status').textContent=roles[i]+' 稼働中';
-$('r'+i).textContent='処理中...';
-const prompt='あなたはREX AIの'+roles[i]+'です。経営目標:'+goal+'\n業務:'+jobs[i]+'\n前部署の報告:'+context.slice(-2500)+'\n日本語で具体的に800文字以内で回答してください。外部作業を実行したとは主張しないでください。';
+localStorage.setItem('rex-v41-progress',JSON.stringify({results,activeGoal}));
+}catch(e){
+$('history').textContent='端末への自動保存に失敗しました';
+}
+}
+function render(){
+roles.forEach((r,i)=>{
+$('r'+i).textContent=results[i]||'待機中';
+});
+$('progress').value=results.length;
+$('status').textContent=results.length===4?'全4部署の業務完了':results.length+'/4部署完了';
+}
+try{
+const old=JSON.parse(localStorage.getItem('rex-v41-progress')||'null');
+if(old&&Array.isArray(old.results)){
+results=old.results.slice(0,4);
+activeGoal=old.activeGoal||'';
+if(activeGoal)$('goal').value=activeGoal;
+}
+}catch(e){}
+render();
+async function ask(token,prompt,i){
+for(let attempt=0;attempt<4;attempt++){
+$('status').textContent=roles[i]+' 実行中 '+(attempt+1)+'/4';
+let retry=false;
+let message='';
+try{
 const res=await fetch(api,{
 method:'POST',
 headers:{
@@ -89,30 +97,86 @@ headers:{
 body:JSON.stringify({prompt})
 });
 const data=await res.json();
-if(!res.ok||typeof data.answer!=='string'){
-$('r'+i).textContent='実行失敗';
-throw Error(data.error||res.status);
+if(res.ok&&typeof data.answer==='string'&&data.answer.trim()){
+return data.answer;
 }
-$('r'+i).textContent=data.answer;
-context+='\n'+roles[i]+':'+data.answer;
-}
-$('status').textContent='全4部署の業務完了';
+const code=Number(data.status)||res.status;
+message='HTTP '+res.status+' / API '+code+' '+(data.error||'回答取得失敗');
+retry=[429,500,502,503,504].includes(code);
 }catch(e){
-$('status').textContent='停止：'+e.message;
+message=e.message;
+retry=true;
+}
+if(!retry||attempt===3)throw Error(message);
+const seconds=30*Math.pow(2,attempt);
+$('status').textContent=roles[i]+'：'+message+'。'+seconds+'秒後に再試行';
+await sleep(seconds*1000);
+}
+}
+$('run').onclick=async()=>{
+const token=$('token').value.trim();
+const goal=$('goal').value.trim();
+if(!token||!goal){
+alert('トークンと経営目標を入力してください');
+return;
+}
+if(results.length&&activeGoal!==goal){
+alert('目標を変更する場合は新規業務を開始してください');
+return;
+}
+if(results.length===4){
+alert('全業務完了済みです');
+return;
+}
+activeGoal=goal;
+$('run').disabled=true;
+$('reset').disabled=true;
+$('save').disabled=true;
+$('goal').disabled=true;
+try{
+for(let i=results.length;i<4;i++){
+if(i>0){
+$('status').textContent='次の部署まで30秒待機';
+await sleep(30000);
+}
+$('r'+i).textContent='実行中...';
+const context=results.map((v,j)=>roles[j]+':'+v).join('\n');
+const prompt='あなたはREX AIの'+roles[i]+'です。\n経営目標:'+goal+'\n担当業務:'+jobs[i]+'\n前部署の報告:'+context+'\n具体的かつ簡潔に回答してください。未確認の売上や実行結果は事実として扱わないでください。';
+const answer=await ask(token,prompt,i);
+results.push(answer);
+persist();
+render();
+}
+}catch(e){
+$('status').textContent='停止：'+e.message+'。稼働ボタンで途中再開できます';
+if(results.length<4)$('r'+results.length).textContent='再開待ち';
 }finally{
 $('run').disabled=false;
+$('reset').disabled=false;
 $('save').disabled=false;
+$('goal').disabled=false;
 }
 };
+$('reset').onclick=()=>{
+if(!confirm('現在の進捗を消去して新規業務を開始しますか？'))return;
+results=[];
+activeGoal='';
+persist();
+render();
+};
 $('save').onclick=()=>{
+if(!results.length){
+alert('保存する結果がありません');
+return;
+}
 try{
-const record=new Date().toLocaleString('ja-JP')+'\n'+roles.map((r,i)=>r+'\n'+$('r'+i).textContent).join('\n\n');
-localStorage.setItem('rex-v4-record',record);
+const record=new Date().toLocaleString('ja-JP')+'\n'+activeGoal+'\n'+results.map((v,i)=>roles[i]+'\n'+v).join('\n\n');
+localStorage.setItem('rex-v41-record',record);
 alert('業務記録を保存しました');
-}catch(e){alert('保存できませんでした')}
+}catch(e){alert('保存に失敗しました');}
 };
 $('load').onclick=()=>{
-$('history').textContent=localStorage.getItem('rex-v4-record')||'保存記録なし';
+$('history').textContent=localStorage.getItem('rex-v41-record')||localStorage.getItem('rex-v4-record')||'保存記録なし';
 };
 </script>
 </body>
