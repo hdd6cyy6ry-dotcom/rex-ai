@@ -493,3 +493,30 @@ persist();
 </script>
 </body>
 </html>
+<script>
+const originalAsk52 = ask;
+ask = async function(prompt, token){
+  if(state.results.length === 6){
+    const source = state.results[2];
+    const review = state.results[5];
+    const parts = source.match(/[\s\S]{1,1200}/gu) || [];
+    const edited = [];
+    for(let i=0;i<parts.length;i++){
+      if(stopped)throw Error('一時停止');
+      el('status').textContent =
+        'AI編集部：編集中 '+(i+1)+'/'+parts.length;
+      const request =
+        '商品本文の一部分を編集してください。'+
+        '内容を省略せず、誤りや表現を修正し、'+
+        '本文だけを日本語で出力してください。\n'+
+        '品質改善指示：'+review.slice(0,600)+'\n'+
+        '本文：'+parts[i];
+      edited.push(await originalAsk52(request,token));
+      if(stopped)throw Error('一時停止');
+      if(i<parts.length-1)await sleep(15000);
+    }
+    return edited.join('\n\n');
+  }
+  return originalAsk52(prompt,token);
+};
+</script>
