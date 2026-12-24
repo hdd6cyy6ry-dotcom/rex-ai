@@ -289,3 +289,54 @@ aiButton.onclick = async function(){
   }
 };
 </script>
+<script>
+const cloudButton = document.createElement('button');
+cloudButton.textContent = 'クラウド成果物を取得';
+cloudButton.style.background = '#18794e';
+aiButton.after(cloudButton);
+
+cloudButton.onclick = async function(){
+  const token = tokenBox.value.trim();
+  if(!token){
+    alert('アクセストークンを入力してください');
+    return;
+  }
+  cloudButton.disabled = true;
+  cloudButton.textContent = '取得中...';
+  try{
+    const res = await fetch(
+      'https://rex-ai-api.tdb5bfhmz2.workers.dev/results',
+      {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'Authorization':'Bearer '+token
+        },
+        body:'{}'
+      }
+    );
+    const json = await res.json();
+    if(!res.ok || !Array.isArray(json.results)){
+      throw new Error(json.error || '取得失敗');
+    }
+    let count = 0;
+    for(const item of json.results){
+      if(typeof item.answer !== 'string') continue;
+      if(!data.works.some(w => w.text === item.answer)){
+        data.works.push({
+          type:'クラウドAI制作',
+          text:item.answer
+        });
+        count++;
+      }
+    }
+    save();
+    alert(count+'件の新しい成果物を取得しました');
+  }catch(e){
+    alert('取得エラー：'+e.message);
+  }finally{
+    cloudButton.disabled = false;
+    cloudButton.textContent = 'クラウド成果物を取得';
+  }
+};
+</script>
