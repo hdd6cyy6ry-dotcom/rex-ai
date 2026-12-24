@@ -1,0 +1,234 @@
+ 
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REX AI Ver.7.0</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#edf3ff;font:16px system-ui}
+main{max-width:850px;margin:auto;padding:16px}
+section{background:#1d2b40;padding:16px;border-radius:14px;margin:14px 0}
+input,select,textarea,button{width:100%;padding:12px;margin:6px 0;border:1px solid #50617a;border-radius:8px;background:#142035;color:white;font:inherit}
+button{background:#3269b9;cursor:pointer}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi{background:#142035;padding:14px;border-radius:8px}
+strong{display:block;font-size:23px;margin-top:6px}
+small{color:#aabbd1}
+a{color:#8eb6ff}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>REX AI Ver.7.0</h1>
+<small>統合自動収益システム</small>
+<section>
+<h2>経営ダッシュボード</h2>
+<input id="month" type="month">
+<div class="grid">
+<div class="kpi">利益目標<strong>¥300,000</strong></div>
+<div class="kpi">売上<strong id="sales">¥0</strong></div>
+<div class="kpi">経費<strong id="cost">¥0</strong></div>
+<div class="kpi">利益<strong id="profit">¥0</strong></div>
+</div>
+<p id="rate"></p>
+</section>
+<section>
+<h2>事業管理</h2>
+<div id="business"></div>
+</section>
+<section>
+<h2>AI制作センター</h2>
+<select id="type">
+<option>アフィリエイト記事</option>
+<option>SNS投稿</option>
+<option>デジタル商品</option>
+<option>営業提案書</option>
+<option>電子書籍</option>
+<option>市場調査</option>
+</select>
+<textarea id="topic" placeholder="商品名・テーマ・制作指示"></textarea>
+<button onclick="prepare()">AI制作指示を生成</button>
+<textarea id="output" rows="12" placeholder="制作指示"></textarea>
+<button onclick="copyPrompt()">制作指示をコピー</button>
+<p><a href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPTで制作する</a></p>
+<textarea id="result" rows="8" placeholder="AIが制作した成果物を貼り付け"></textarea>
+<button onclick="saveResult()">成果物を保存</button>
+<div id="works"></div>
+<small>現段階ではAIへの指示送信と回答取得は手動です。</small>
+</section>
+<section>
+<h2>収支登録</h2>
+<input id="date" type="date">
+<select id="biz"></select>
+<select id="kind">
+<option value="income">売上</option>
+<option value="expense">経費</option>
+</select>
+<input id="amount" type="number" min="1" placeholder="金額（円）">
+<input id="memo" placeholder="摘要">
+<button onclick="add()">収支を保存</button>
+<div id="history"></div>
+</section>
+<section>
+<h2>既存AIシステム</h2>
+<p><a href="rex-v52.html">AI経営司令室</a></p>
+<p><a href="rex-v6.html">商品制作工場</a></p>
+<p><a href="rex-crm-fixed.html">顧客・案件管理</a></p>
+</section>
+<section>
+<h2>データ管理</h2>
+<button onclick="backup()">バックアップ保存</button>
+<input type="file" id="restore" accept=".json">
+<small>データは端末内保存です。24時間自動実行は未接続です。</small>
+<p id="status"></p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const names=[
+'アフィリエイト',
+'デジタル商品',
+'高単価制作受注',
+'SNS収益化',
+'電子書籍',
+'月額サービス'
+];
+const goals=[80000,50000,100000,30000,20000,20000];
+const key='rex-v7-data';
+let data={rows:[],works:[]};
+function valid(d){
+return d&&Array.isArray(d.rows)&&Array.isArray(d.works)&&d.rows.every(r=>r&&names.includes(r.biz)&&['income','expense'].includes(r.kind)&&Number.isSafeInteger(r.amount)&&r.amount>0&&typeof r.date==='string'&&typeof r.memo==='string')&&d.works.every(w=>w&&typeof w.type==='string'&&typeof w.text==='string');
+}
+try{
+let d=JSON.parse(localStorage.getItem(key)||'null');
+if(valid(d))data=d;
+}catch(e){}
+const today=()=>{
+let d=new Date();
+return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+};
+$('date').value=today();
+$('month').value=today().slice(0,7);
+names.forEach(n=>$('biz').add(new Option(n,n)));
+const yen=n=>'¥'+n.toLocaleString('ja-JP');
+function save(){
+try{
+localStorage.setItem(key,JSON.stringify(data));
+$('status').textContent='端末保存済み';
+}catch(e){
+$('status').textContent='保存失敗。バックアップしてください';
+}
+render();
+}
+function line(parent,text){
+let p=document.createElement('p');
+p.textContent=text;
+parent.append(p);
+return p;
+}
+function render(){
+let rows=data.rows.filter(r=>r.date.startsWith($('month').value));
+let s=rows.filter(r=>r.kind==='income').reduce((a,r)=>a+r.amount,0);
+let c=rows.filter(r=>r.kind==='expense').reduce((a,r)=>a+r.amount,0);
+$('sales').textContent=yen(s);
+$('cost').textContent=yen(c);
+$('profit').textContent=yen(s-c);
+$('rate').textContent='目標達成率 '+((s-c)/3000).toFixed(1)+'%';
+$('business').replaceChildren();
+names.forEach((n,i)=>{
+let p=rows.filter(r=>r.biz===n).reduce((a,r)=>a+(r.kind==='income'?r.amount:-r.amount),0);
+line($('business'),n+'：'+yen(p)+' / '+yen(goals[i]));
+});
+$('history').replaceChildren();
+data.rows.forEach((r,i)=>{
+if(!r.date.startsWith($('month').value))return;
+let p=line($('history'),r.date+' '+r.biz+' '+(r.kind==='income'?'+':'-')+yen(r.amount)+' '+r.memo);
+let b=document.createElement('button');
+b.textContent='削除';
+b.onclick=()=>{
+if(confirm('この記録を削除しますか？')){
+data.rows.splice(i,1);save();
+}
+};
+p.append(b);
+});
+$('works').replaceChildren();
+data.works.forEach((w,i)=>{
+let p=line($('works'),w.type);
+let b=document.createElement('button');
+b.textContent='成果物を開く';
+b.onclick=()=>{$('result').value=w.text};
+p.append(b);
+let del=document.createElement('button');
+del.textContent='削除';
+del.onclick=()=>{
+if(confirm('成果物を削除しますか？')){
+data.works.splice(i,1);save();
+}
+};
+p.append(del);
+});
+}
+function add(){
+let amount=Number($('amount').value);
+if(!Number.isSafeInteger(amount)||amount<=0||!$('date').value)return alert('日付と金額を確認してください');
+data.rows.push({
+date:$('date').value,
+biz:$('biz').value,
+kind:$('kind').value,
+amount,
+memo:$('memo').value
+});
+$('amount').value='';
+$('memo').value='';
+save();
+}
+function prepare(){
+let t=$('topic').value.trim();
+if(!t)return alert('テーマを入力してください');
+$('output').value='REX AI制作部への指示\n制作種類：'+$('type').value+'\nテーマ：'+t+'\n対象顧客と需要を整理し、実用的な成果物を完成させてください。未確認の情報や架空の実績は禁止。広告の場合は広告表記を含め、公開前の確認事項と改善案を提示してください。';
+}
+async function copyPrompt(){
+if(!$('output').value)return;
+try{
+await navigator.clipboard.writeText($('output').value);
+alert('コピーしました');
+}catch(e){
+$('output').focus();
+$('output').select();
+alert('選択した文章をコピーしてください');
+}
+}
+function saveResult(){
+let text=$('result').value.trim();
+if(!text)return alert('成果物を入力してください');
+data.works.push({type:$('type').value,text});
+save();
+$('result').value='';
+}
+function backup(){
+let u=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+let a=document.createElement('a');
+a.href=u;
+a.download='rex-v7-backup.json';
+a.click();
+setTimeout(()=>URL.revokeObjectURL(u),3000);
+}
+$('restore').onchange=async()=>{
+try{
+let d=JSON.parse(await $('restore').files[0].text());
+if(!valid(d))throw Error();
+if(confirm('現在のVer.7データを置き換えますか？')){
+data=d;save();
+}
+}catch(e){alert('復元できませんでした')}
+$('restore').value='';
+};
+$('month').onchange=render;
+render();
+</script>
+</body>
+</html>
