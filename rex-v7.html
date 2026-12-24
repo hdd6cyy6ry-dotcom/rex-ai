@@ -1,4 +1,4 @@
- 
+
 <!doctype html>
 <html lang="ja">
 <head>
@@ -232,3 +232,60 @@ render();
 </script>
 </body>
 </html>
+ <script>
+const tokenBox = document.createElement('input');
+tokenBox.type = 'password';
+tokenBox.placeholder = 'REXアクセストークン';
+$('topic').before(tokenBox);
+
+const aiButton = document.createElement('button');
+aiButton.textContent = 'AI直接制作・自動保存';
+aiButton.style.background = '#18794e';
+$('output').before(aiButton);
+
+aiButton.onclick = async function(){
+  const token = tokenBox.value.trim();
+  if(!token){
+    alert('アクセストークンを入力してください');
+    return;
+  }
+  if(!$('topic').value.trim()){
+    alert('テーマを入力してください');
+    return;
+  }
+  prepare();
+  const prompt = $('output').value;
+  const type = $('type').value;
+  aiButton.disabled = true;
+  aiButton.textContent = 'AI制作中...';
+  try{
+    const res = await fetch(
+      'https://rex-ai-api.tdb5bfhmz2.workers.dev',
+      {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'Authorization':'Bearer '+token
+        },
+        body:JSON.stringify({prompt})
+      }
+    );
+    const json = await res.json();
+    if(!res.ok || json.error){
+      throw new Error(json.error || res.status);
+    }
+    if(typeof json.answer !== 'string' || !json.answer.trim()){
+      throw new Error('回答がありません');
+    }
+    $('result').value = json.answer;
+    data.works.push({type,text:json.answer});
+    save();
+    alert('AI制作完了。保存状況を確認してください');
+  }catch(e){
+    alert('接続エラー：'+e.message);
+  }finally{
+    aiButton.disabled = false;
+    aiButton.textContent = 'AI直接制作・自動保存';
+  }
+};
+</script>
